@@ -1,0 +1,3 @@
+* text=auto eol=lf
+geometry/vendor/script_camus_ef.ipynb -text
+geometry/vendor/LICENSE_TERMS.md -text
