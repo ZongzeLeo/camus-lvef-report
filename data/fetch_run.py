@@ -1,4 +1,4 @@
-"""Fetch and verify the frozen artifacts from Sayeh's final, public training run."""
+"""Fetch and verify the frozen artifacts from the final CAMUS U-Net training run."""
 
 import argparse
 import hashlib
@@ -6,10 +6,13 @@ from pathlib import Path
 import shutil
 import tarfile
 from tempfile import TemporaryDirectory
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
-BASE = ("https://raw.githubusercontent.com/ZongzeLeo/523_Group_project/"
-        "4da750c96718d1566a81ebdea4433e7a2bfd1f2b/sayeh_training/runs/unet_e80/")
+BLOB_API = "https://api.github.com/repos/ZongzeLeo/523_Group_project/git/blobs/"
+BLOB_IDS = {
+    "unet_e80_masks.tar.gz": "a1f28f9ea282bb58da2867f1818901f66b69355c",
+    "best.pt": "aeed23698790cf5970c54efb71237df7f935eef0",
+}
 CHECKSUMS = {
     "unet_e80_masks.tar.gz": "5312b389f8938e11807f94e0fe4e1d15b41ab8f19d8078cd10531c8f0f312439",
     "best.pt": "400b82eea8deec4f4d0ff719fc46300b79104262e15a591c7f94b53eb2983daf",
@@ -29,7 +32,8 @@ def fetch(name, output):
         return destination
     with TemporaryDirectory(dir=output) as tmp:
         path = Path(tmp) / name
-        with urlopen(BASE + name, timeout=90) as src, path.open("wb") as dst:
+        request = Request(BLOB_API + BLOB_IDS[name], headers={"Accept": "application/vnd.github.raw+json"})
+        with urlopen(request, timeout=90) as src, path.open("wb") as dst:
             shutil.copyfileobj(src, dst)
         if digest(path) != CHECKSUMS[name]:
             raise ValueError(f"Checksum mismatch for {name}")

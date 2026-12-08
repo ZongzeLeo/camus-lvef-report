@@ -1,6 +1,6 @@
 # Automated Left Ventricular Ejection Fraction Measurement Using Deep Learning and Geometric Modelling
 
-Code accompanying the ELEC 523 report. The study used the official CAMUS split of 400 training, 50 validation, and 50 test patients. Each test patient contributed two apical views at end-diastole and end-systole. Sayeh’s four-class U-Net supplied the predicted contours. All volume measurements used label 1, the LV cavity.
+Code accompanying the ELEC 523 report. The study used the official CAMUS split of 400 training, 50 validation, and 50 test patients. Each test patient contributed two apical views at end-diastole and end-systole. A four-class U-Net supplied the predicted contours. All volume measurements used label 1, the LV cavity.
 
 ## Reproduce the report
 
@@ -31,11 +31,11 @@ The measurement script reads the archived, post-processed native-grid prediction
 
 The CAMUS disk routine uses the longest of the four axes to set a common disk height, rounds EDV and ESV to mL, then rounds LVEF to a whole percent. Area–length uses native cavity areas and the remeasured publisher axes, with phase volume $8 A_{2} A_{4}/(3\pi\min(L_{2},L_{4}))$ in mm³. The 5 mm apical cut and ±10 mm basal shifts use the original expert contour to place each edit. Basal displacement tapers to zero over 30 mm. Each method is compared with its own unmodified estimate for the same patient. The four negative area–length LVEF values induced by single-phase edits are retained.
 
-Jessica Toone’s corrected R analysis generates Figures 3–5. Phase and view comparisons use patient-paired Wilcoxon signed-rank tests. The image-quality comparison uses Kruskal–Wallis on 100 patient-view means (*p* = 0.0002278). The LVEF-category comparison uses Kruskal–Wallis on 50 patient means (*p* = 0.4654). [Figure and statistics code](analysis/stats_figures.R)
+The corrected R analysis generates Figures 3–5. Phase and view comparisons use patient-paired Wilcoxon signed-rank tests. The image-quality comparison uses Kruskal–Wallis on 100 patient-view means (*p* = 0.0002278). The LVEF-category comparison uses Kruskal–Wallis on 50 patient means (*p* = 0.4654). [Figure and statistics code](analysis/stats_figures.R)
 
 ## Run the final U-Net
 
-The selected checkpoint was epoch 59 of Sayeh’s 80-epoch run (validation LV Dice 0.9429). To rerun native-grid inference, install PyTorch and fetch the published checkpoint. [Pinned training run](https://github.com/ZongzeLeo/523_Group_project/tree/4da750c96718d1566a81ebdea4433e7a2bfd1f2b/sayeh_training/runs/unet_e80)
+The selected checkpoint came from epoch 59 of the 80-epoch training run (validation LV Dice 0.9429). To rerun native-grid inference, install PyTorch and fetch the published checkpoint. [Checkpoint and prediction downloads](data/fetch_run.py)
 
 ```sh
 python -m pip install -r requirements-training.txt

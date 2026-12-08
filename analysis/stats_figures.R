@@ -1,4 +1,4 @@
-# Statistical analyses and Figures 3–5 from Jessica Toone's Statsv3_corrected.html.
+# Statistical analyses and Figures 3–5 from the group's Statsv3_corrected.html.
 # Run from the repository root with Rscript analysis/stats_figures.R [results_directory].
 suppressPackageStartupMessages({
   library(dplyr)
