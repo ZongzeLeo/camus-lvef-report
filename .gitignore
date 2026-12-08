@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+/data/raw/
+/splits/
+/runs/
+/results/
+*.nii
+*.nii.gz
+*.pt
+*.tar.gz
