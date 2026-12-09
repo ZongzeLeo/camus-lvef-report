@@ -1,30 +1,27 @@
-
 ---
-title: "Elec523Project"
+title: "CAMUS segmentation, ventricular volumes, and contour sensitivity"
 author: "Jessica Toone"
 date: "2026-12-01"
 output: html_document
 ---
 
+This notebook analyses the 50 held-out CAMUS patients. From the repository root, run `rmarkdown::render("Statsv3.Rmd")` with the R packages `rmarkdown`, `ggplot2`, `dplyr`, `tidyr`, `tibble`, and `rstatix` installed.
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
-library(rstatix)
+set.seed(523)
 library(ggplot2)
 library(dplyr)
 library(tidyr)
-library(lme4)
-library(lmerTest)
-library(tibble)
-library(tidyverse)
-library(here)
 ```
 
 
-Load patient data
+## Test-patient measurements
+
 ```{r}
-# Load the per-case dataset (one row per patient)
-patients <- read.csv("sayeh_training/runs/unet_e80/eval/per_case_results_with_volumes.csv")
+patients <- read.csv("data/reference/per_case_results_with_volumes.csv")
+stopifnot(nrow(patients) == 50L, !anyDuplicated(patients$patient),
+          all(patients$split == "test"))
 
 # Reshape the four Dice columns into one row per patient, view, and phase.
 # The image-quality label is matched to its corresponding echocardiographic view.
@@ -267,7 +264,6 @@ ggplot(view_plot_data,
 
   theme(
     plot.title = element_text(hjust = 0.5),
-    guides(colour = "none"),
     legend.position = "none"
   )
 ```
@@ -366,7 +362,7 @@ quality_test
 
 # Dunn post-hoc test with Holm correction
 quality_dunn <- quality_plot_data %>%
-  dunn_test(
+  rstatix::dunn_test(
     mean_frame_dice ~ image_quality,
     p.adjust.method = "holm"
   )
@@ -475,11 +471,25 @@ ef_dice_summary <- ef_dice_data %>%
 ef_dice_summary
 ```
 
-## Leo Results: Comparing Methods and Error Perturbation
+## Geometric method comparison and contour perturbations
 
-Load data
+The [full geometry table](https://github.com/ZongzeLeo/523_Group_project/blob/8d9939e3e31f1165b9cf8057f507fc75348e73f7/results/leo_patient_results.csv) includes both methods on expert and predicted masks, as well as all 27 perturbations per patient. The notebook reads this fixed version by default. To render offline, save the same CSV as `results/leo_patient_results.csv`.
+
 ```{r}
-results <- read.csv(here("results/analysis/frames.csv"))
+geometry_file <- "results/leo_patient_results.csv"
+if (!file.exists(geometry_file)) {
+  geometry_file <- paste0(
+    "https://raw.githubusercontent.com/ZongzeLeo/523_Group_project/",
+    "8d9939e3e31f1165b9cf8057f507fc75348e73f7/results/leo_patient_results.csv"
+  )
+}
+results <- read.csv(geometry_file)
+key <- c("patient_id", "condition", "edited_views", "edited_phases", "method")
+needed <- c(key, "edv_ml", "esv_ml", "lvef_pct", "measurement_status",
+            "delta_lvef_vs_expert_control_pp")
+stopifnot(all(needed %in% names(results)),
+          setequal(results$patient_id, patients$patient),
+          !anyDuplicated(results[key]))
 ```
 
 # Question: Compare the two LVEF Method: Camus_disk, area_length, Only look at the CAMUS expert mask.
@@ -517,11 +527,11 @@ wilcox.test(
 
 ```
 
-Results: The different methods do not give equivalent LVEF measurements (p < 0.001)
+The paired test detected a difference in LVEF between the two methods (*p* < 0.001).
 
 
 ```{r}
-pairwise_results <- tibble(
+pairwise_results <- tibble::tibble(
   Comparison = "Area-length - CAMUS disk",
 
   n = nrow(control_wide),
@@ -546,7 +556,7 @@ pairwise_results
 
 ```
 
-Results: The area-length on average give 7.31% greater LVEF compared to simpson biplane. 
+Across `r pairwise_results$n` test patients, area–length LVEF was `r sprintf("%.2f", pairwise_results$Mean_difference)` percentage points higher on average than CAMUS Simpson’s biplane LVEF on the same expert masks.
 
 PLOT
 
@@ -634,7 +644,7 @@ compare_masks <- function(method_name) {
       exact = FALSE
     )
 
-    tibble(
+    tibble::tibble(
       method = method_name,
       outcome = outcome,
       n = nrow(paired),
@@ -663,7 +673,7 @@ area_length_mask_results
 
 ```
 
-For all three measures, and both geometric methods, changing from u-net to expert control mask does not produce a significant difference. 
+For both geometric methods, the paired tests found no statistically significant signed shift in EDV, ESV, or LVEF between expert and U-Net masks. Individual patients could still have appreciable errors.
 
 ```{r}
 
@@ -790,7 +800,7 @@ compare_methods <- function(outcome) {
     exact = FALSE
   )
 
-  tibble(
+  tibble::tibble(
     outcome = outcome,
     n = nrow(wide),
     mean_difference = mean(wide$area_length - wide$camus_disk),
@@ -1002,16 +1012,9 @@ esv_error_results
 lvef_error_results
 ```
 
-Results:
+When both phases were edited, the mean absolute EDV change was larger with area–length for both basal shifts (both Holm-adjusted *p* < 0.001). The EDV response to the apical cut and the ESV response to each of the three edits did not differ significantly between methods.
 
-EDV: Area length is not signficantly more sensitive to apical cut than simpson bi plane 
- Area length is signficantly more sensitive to basal inward motion. Predicting larger ESV than Simpson's (p < 0.001)
- Area length is significantly more sensitive to basal outward motion p < 0.001. 
- 
-
-ESV: Area length is not significantly more sensitive to apical cut. . Area length is not significantly more sensitive to basal inward or outward than Simpson's bi plane.
-
-LVEF: Area length is not significantly more sensitive to apical cut. Area length predicts smaller LVEF change compared to Simpsons (p < 0.001). Area length is more sensitive to basal inward (p < 0.01) and basal outward (p < 0.001). 
+For LVEF, the apical cut applied at both phases produced no significant difference in mean absolute change between methods (Holm-adjusted *p* = `r sprintf("%.3f", lvef_error_results$p_adjusted[lvef_error_results$condition == "apical_cut_5mm"])`). Both basal shifts produced larger absolute LVEF changes with area–length (both Holm-adjusted *p* < 0.001).
 
 # Question: Do the geometric method respond differently to apical cut, basal inward error, and basal outward error, when error is averaged across view and phase?
 
@@ -1104,6 +1107,7 @@ esv_error_results
 lvef_error_results
 ```
 
+Across all view and phase settings, the mean absolute LVEF change with area–length was `r sprintf("%.2f", -lvef_error_results$mean_difference[lvef_error_results$condition == "apical_cut_5mm"])` pp smaller for the apical cut, `r sprintf("%.2f", lvef_error_results$mean_difference[lvef_error_results$condition == "basal_inward_10mm"])` pp larger for the inward basal shift, and `r sprintf("%.2f", lvef_error_results$mean_difference[lvef_error_results$condition == "basal_outward_10mm"])` pp larger for the outward basal shift. All three paired comparisons had Holm-adjusted *p* < 0.001.
 
 # Question: Does applying an error only to end-diastole (ED) affect the geometric methods differently?
 
@@ -1199,11 +1203,7 @@ edv_error_results_ED
 lvef_error_results_ED
 
 ```
-Results LVEF error:
-
-Apical Cut: Area length predicts signficantly smaller change in LVEF, less sensitive to error.
-Basal Inward: Area length predict signficantly bigger LVEF, more sensitive to error.
-Basal Outward: Area length predicts signficantly bigger LVEF, more sensitive to error
+For ED-only edits, area–length had a smaller mean absolute LVEF change for the apical cut and a larger mean absolute change for both basal shifts (all Holm-adjusted *p* < 0.001).
 
 
 # Question 15: Do the geometric methods respond differently to apical cut, basal inward error, and basal outward error when applied to ES only?
@@ -1230,7 +1230,7 @@ baseline <- results %>%
     lvef_control = lvef_pct
   )
 
-# ED-only perturbation data
+# ES-only perturbation data
 perturbation_data_ES <- results %>%
   filter(
     condition %in% c(
@@ -1301,24 +1301,13 @@ lvef_error_results_ES
 
 ``` 
 
-Results: 
-Apical Cut: Area length is less sensitive, predicts smaller change in LVEF ( p < 0.001)
-Basal Inward: Area length is more sensitive, predicts larger change in LVEF (p < 0.001)
-Basal Outward: Area length is more sensitive to error, predicts larger change in LVEF
+For ES-only edits, area–length had a smaller mean absolute LVEF change for the apical cut and a larger mean absolute change for both basal shifts (all Holm-adjusted *p* < 0.001).
 
 PLOT
 
 ```{r}
-lvef_plot_data <- bind_rows(
-  perturbation_data_ED %>%
-    mutate(phase = "ED-only"),
-
-  perturbation_data_ES %>%
-    mutate(phase = "ES-only"),
-
-  perturbation_data %>%
-    mutate(phase = "ED + ES")
-) %>%
+# Assign each perturbation to its recorded phase exactly once.
+lvef_plot_data <- perturbation_data %>%
   mutate(
     method = recode(
       method,
@@ -1332,10 +1321,16 @@ lvef_plot_data <- bind_rows(
       "basal_outward_10mm" = "Basal outward 10 mm"
     ),
     phase = factor(
-      phase,
-      levels = c("ED-only", "ES-only", "ED + ES")
+      edited_phases,
+      levels = c("ED", "ES", "both"),
+      labels = c("ED-only", "ES-only", "ED + ES")
     )
   )
+
+# Three edited-view settings per patient in each phase, method, and edit type.
+stopifnot(!anyNA(lvef_plot_data$phase),
+          all(table(lvef_plot_data$phase, lvef_plot_data$method,
+                    lvef_plot_data$condition) == 3L * nrow(patients)))
 
 ggplot(
   lvef_plot_data,
@@ -1429,15 +1424,7 @@ lvef_error_results
 
 ```
 
-Results: 
-Area-length:
-   - Apical Cut: LVEF change not significant.
-   - Basal Inward: LVEF increases
-   - Basal Outward: LVEF decreases
-Simpson Biplane
-   - Apical cut: LVEF decreases
-   - Basal Inward: LVEF increases
-   - Basal Outward: LVEF decreases
+After averaging signed changes across view and phase settings, inward basal shifts increased LVEF on average and outward shifts decreased it for both methods. The apical cut reduced LVEF significantly with Simpson’s biplane method. The mean change with area–length was close to zero and was not statistically significant. The direction for a particular phase can differ from the pooled result.
    
    
 # Plot
@@ -1462,8 +1449,7 @@ ggplot(
     width = 0.12,
     height = 0,
     alpha = 0.7,
-    size = 2,
-    seed = 523
+    size = 2
   ) +
   labs(
     title = "Effect of Contour Perturbations on LVEF",
@@ -1472,10 +1458,9 @@ ggplot(
     color = "Geometric method"
   ) +
   scale_color_manual(
-    values = c(
-      "Area-length" = "#0072B2",
-      "CAMUS disk" = "#D55E00"
-    )
+    values = c(area_length = "#0072B2", camus_disk = "#D55E00"),
+    breaks = c("area_length", "camus_disk"),
+    labels = c("Area–length", "CAMUS disk")
   ) +
   theme_classic(base_size = 12) +
   theme(
