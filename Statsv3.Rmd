@@ -1,0 +1,1567 @@
+
+---
+title: "Elec523Project"
+author: "Jessica Toone"
+date: "2026-12-01"
+output: html_document
+---
+
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(rstatix)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(lme4)
+library(lmerTest)
+library(tibble)
+library(tidyverse)
+```
+
+
+Load patient data
+```{r}
+# Load the per-case dataset (one row per patient)
+patients <- read.csv("C:/Users/Jessica/Downloads/per_case_results_with_volumes.csv")
+
+# Reshape the four Dice columns into one row per patient, view, and phase.
+# The image-quality label is matched to its corresponding echocardiographic view.
+dice_long <- patients %>%
+  select(
+    patient,
+    ef_category,
+    quality_2CH,
+    quality_4CH,
+    dice_2CH_ED,
+    dice_2CH_ES,
+    dice_4CH_ED,
+    dice_4CH_ES
+  ) %>%
+  pivot_longer(
+    cols = starts_with("dice_"),
+    names_to = c("view", "phase"),
+    names_pattern = "dice_(2CH|4CH)_(ED|ES)",
+    values_to = "dice"
+  ) %>%
+  mutate(
+    patient_id = patient,
+    view = factor(view, levels = c("2CH", "4CH")),
+    phase = factor(phase, levels = c("ED", "ES")),
+    image_quality = if_else(
+      view == "2CH",
+      quality_2CH,
+      quality_4CH
+    )
+  ) %>%
+  select(patient_id, ef_category, view, phase, image_quality, dice)
+
+```
+
+Look at Dice Scores
+
+```{r}
+mean(dice_long$dice, na.rm = TRUE)
+sd(dice_long$dice, na.rm = TRUE)
+```
+Check Dice Scores are normally distributed
+```{r}
+qqnorm(
+  dice_long$dice,
+  main = "Q-Q Plot of Per-Case Dice Scores"
+)
+
+qqline(
+  dice_long$dice,
+  col = "red"
+)
+```
+The analyses below retain the non-parametric tests used in the original analysis.
+
+# Question: Do the Dice Score vary by phase (ED vs ES)
+
+Paired data: Wilcoxon Signed-rank test is more appropriate.
+
+```{r}
+# Average Dice score across views for each patient and phase
+phase_scores <- dice_long %>%
+  group_by(patient_id, phase) %>%
+  summarise(
+    mean_dice = mean(dice, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(
+    names_from = phase,
+    values_from = mean_dice
+  ) %>%
+  drop_na(ED, ES)
+
+# Paired Wilcoxon signed-rank test
+phase_test <- wilcox.test(
+  phase_scores$ED,
+  phase_scores$ES,
+  paired = TRUE,
+  exact = FALSE
+)
+
+phase_test
+
+# Mean phase score across all patient-view observations
+phase_means <- dice_long %>%
+  group_by(phase) %>%
+  summarise(
+    n_observations = n(),
+    n_patients = n_distinct(patient_id),
+    mean_dice = mean(dice, na.rm = TRUE),
+    sd_dice = sd(dice, na.rm = TRUE),
+    median_dice = median(dice, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+phase_means
+```
+
+PLOT
+
+```{r}
+# Patient-level mean Dice score for each phase, averaged across views
+phase_plot_data <- dice_long %>%
+  group_by(patient_id, phase) %>%
+  summarise(
+    mean_dice = mean(dice, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    phase = factor(phase, levels = c("ED", "ES"))
+  )
+
+ggplot(phase_plot_data,
+       aes(x = phase, y = mean_dice)) +
+
+  geom_violin(
+    aes(fill = phase),
+    alpha = 0.4,
+    trim = FALSE
+  ) +
+
+  geom_jitter(
+    aes(colour = patient_id),
+    width = 0.08,
+    size = 2,
+    alpha = 0.8
+  ) +
+
+  annotate(
+    "text",
+    x = 1.5,
+    y = max(phase_plot_data$mean_dice, na.rm = TRUE) + 0.03,
+    label = paste0(
+      "p = ",
+      format.pval(phase_test$p.value, digits = 2)
+    ),
+    size = 4
+  ) +
+
+  labs(
+    x = "Cardiac Phase",
+    y = "Mean Dice Score",
+    title = "Dice Score by Cardiac Phase"
+  ) +
+
+  theme_classic(base_size = 12) +
+
+  theme(
+    legend.position = "none",
+    plot.title = element_text(hjust = 0.5)
+  )
+```
+
+# Question: Do Dice score vary by view (4CH vs. 2CH)?
+
+```{r}
+# Average Dice score across phases for each patient and view
+view_scores <- dice_long %>%
+  group_by(patient_id, view) %>%
+  summarise(
+    mean_dice = mean(dice, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(
+    names_from = view,
+    values_from = mean_dice
+  ) %>%
+  drop_na(`4CH`, `2CH`)
+
+# Paired Wilcoxon signed-rank test
+view_test <- wilcox.test(
+  view_scores$`4CH`,
+  view_scores$`2CH`,
+  paired = TRUE,
+  exact = FALSE
+)
+
+view_test
+
+# Mean Dice score by view
+view_means <- dice_long %>%
+  group_by(view) %>%
+  summarise(
+    n_observations = n(),
+    n_patients = n_distinct(patient_id),
+    mean_dice = mean(dice, na.rm = TRUE),
+    sd_dice = sd(dice, na.rm = TRUE),
+    median_dice = median(dice, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+view_means
+```
+
+PLOT
+
+```{r}
+# Patient-level mean Dice score for each view, averaged across phases
+view_plot_data <- dice_long %>%
+  group_by(patient_id, view) %>%
+  summarise(
+    mean_dice = mean(dice, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+ggplot(view_plot_data,
+       aes(x = view, y = mean_dice)) +
+
+  geom_violin(
+    aes(fill = view),
+    alpha = 0.4,
+    trim = FALSE
+  ) +
+
+  geom_jitter(
+    aes(colour = patient_id),
+    width = 0.08,
+    size = 2,
+    alpha = 0.8
+  ) +
+
+  annotate(
+    "text",
+    x = 1.5,
+    y = max(view_plot_data$mean_dice, na.rm = TRUE) + 0.03,
+    label = paste0(
+      "p = ",
+      format.pval(view_test$p.value, digits = 2)
+    ),
+    size = 4
+  ) +
+
+  labs(
+    x = "View",
+    y = "Mean Dice score",
+    title = "Dice Score by Echocardiographic View",
+    colour = "Patient"
+  ) +
+
+  theme_classic(base_size = 12) +
+
+  theme(
+    plot.title = element_text(hjust = 0.5),
+    guides(colour = "none"),
+    legend.position = "none"
+  )
+```
+
+# Question: Correct for multiple comparisons
+```{r}
+# Extract p-values
+p_values <- c(
+  phase = phase_test$p.value,
+  view = view_test$p.value
+)
+
+# Holm correction
+adjusted_p <- p.adjust(
+  p_values,
+  method = "holm"
+)
+
+# Combine results
+test_results <- data.frame(
+  comparison = names(p_values),
+  p_value = as.numeric(p_values),
+  adjusted_p_value = as.numeric(adjusted_p)
+)
+
+test_results
+```
+
+# Question: Does the significant difference between ED and ES change depending on the view?
+
+```{r}
+# Reshape the four patient-level view/phase measurements into wide format
+interaction_scores <- dice_long %>%
+  select(patient_id, view, phase, dice) %>%
+  pivot_wider(
+    names_from = c(view, phase),
+    names_glue = "{view}_{phase}",
+    values_from = dice
+  ) %>%
+  drop_na(`2CH_ED`, `2CH_ES`, `4CH_ED`, `4CH_ES`)
+
+# Calculate ED - ES differences within each view
+interaction_test <- wilcox.test(
+  interaction_scores$`2CH_ED` - interaction_scores$`2CH_ES`,
+  interaction_scores$`4CH_ED` - interaction_scores$`4CH_ES`,
+  paired = TRUE,
+  exact = FALSE
+)
+
+interaction_test
+
+interaction_scores %>%
+  summarise(
+    median_2CH_difference = median(
+      `2CH_ED` - `2CH_ES`
+    ),
+    median_4CH_difference = median(
+      `4CH_ED` - `4CH_ES`
+    ),
+    median_interaction_difference = median(
+      (`2CH_ED` - `2CH_ES`) -
+      (`4CH_ED` - `4CH_ES`)
+    )
+  )
+```
+
+# Question: Does the Dice Score Differ by Image Quality
+
+Null Hypothesis: Dice-score distributions are the same across image-quality groups.
+
+For this analysis, ED and ES Dice scores are averaged within each view, leaving two observations per patient (one 2CH observation and one 4CH observation). Each observation is assigned the image-quality category for its own view.
+
+Note: the Kruskal-Wallis and Dunn tests below retain the tests used in the original analysis, but they assume independent observations. Since each patient contributes two observations here, within-patient correlation is not accounted for and the resulting p-values should be interpreted cautiously.
+
+```{r}
+quality_plot_data <- dice_long %>%
+  group_by(patient_id, view, image_quality) %>%
+  summarise(
+    mean_frame_dice = mean(dice, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    image_quality = factor(
+      image_quality,
+      levels = c("Good", "Medium", "Poor")
+    )
+  )
+
+# Kruskal-Wallis test across image-quality groups
+quality_test <- kruskal.test(
+  mean_frame_dice ~ image_quality,
+  data = quality_plot_data
+)
+
+quality_test
+
+# Dunn post-hoc test with Holm correction
+quality_dunn <- quality_plot_data %>%
+  dunn_test(
+    mean_frame_dice ~ image_quality,
+    p.adjust.method = "holm"
+  )
+
+quality_dunn
+
+# Descriptive statistics by image-quality group
+image_quality_summary <- quality_plot_data %>%
+  group_by(image_quality) %>%
+  summarise(
+    n_observations = n(),
+    n_patients = n_distinct(patient_id),
+    mean_dice = mean(mean_frame_dice, na.rm = TRUE),
+    sd_dice = sd(mean_frame_dice, na.rm = TRUE),
+    median_dice = median(mean_frame_dice, na.rm = TRUE),
+    IQR_dice = IQR(mean_frame_dice, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+image_quality_summary
+```
+
+PLOT
+
+```{r}
+ggplot(quality_plot_data,
+       aes(x = image_quality, y = mean_frame_dice)) +
+
+  geom_violin(
+    aes(fill = image_quality),
+    alpha = 0.4,
+    trim = FALSE
+  ) +
+
+  geom_jitter(
+    aes(colour = patient_id),
+    width = 0.08,
+    size = 2,
+    alpha = 0.8
+  ) +
+
+  annotate(
+    "text",
+    x = 2,
+    y = max(quality_plot_data$mean_frame_dice, na.rm = TRUE) + 0.03,
+    label = paste0(
+      "Kruskal-Wallis: p = ",
+      format.pval(quality_test$p.value, digits = 2)
+    ),
+    size = 4
+  ) +
+
+  labs(
+    x = "Image Quality",
+    y = "Mean Dice Score",
+    title = "Dice Score by Image Quality"
+  ) +
+
+  theme_classic(base_size = 12) +
+
+  theme(
+    legend.position = "none",
+    plot.title = element_text(hjust = 0.5)
+  )
+```
+
+# Question: Do Dice scores vary by EF group?
+
+Null Hypothesis: Dice scores are not different between EF groups.
+
+The EF categories are taken directly from the `ef_category` column: `<=45`, `45-55`, and `>=55`. Each patient contributes one mean Dice score, calculated across their four view/phase Dice measurements.
+
+```{r}
+ef_dice_data <- dice_long %>%
+  group_by(patient_id, ef_category) %>%
+  summarise(
+    mean_frame_dice = mean(dice, na.rm = TRUE),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    ef_category = factor(
+      ef_category,
+      levels = c("<=45", "45-55", ">=55")
+    )
+  )
+
+ef_quality_test <- kruskal.test(
+  mean_frame_dice ~ ef_category,
+  data = ef_dice_data
+)
+
+ef_quality_test
+
+# Descriptive statistics by EF category
+ef_dice_summary <- ef_dice_data %>%
+  group_by(ef_category) %>%
+  summarise(
+    n_patients = n(),
+    mean_dice = mean(mean_frame_dice, na.rm = TRUE),
+    sd_dice = sd(mean_frame_dice, na.rm = TRUE),
+    median_dice = median(mean_frame_dice, na.rm = TRUE),
+    IQR_dice = IQR(mean_frame_dice, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+ef_dice_summary
+```
+
+## Leo Results: Comparing Methods and Error Perturbation
+
+Load data
+```{r}
+results <- read.csv("C:/Users/Jessica/Downloads/leo_patient_results.csv")
+```
+
+# Question: Compare the two LVEF Method: Camus_disk, area_length, Only look at the CAMUS expert mask.
+
+Statistical test: Paired Wilcoxon signed-rank test because both methods are applied to the same patients, and the data are not assumed to be normally distributed.
+
+Null Hypothesis: There is no difference in LVEF measurements between the CAMUS disk and area-length methods.
+
+```{r}
+
+control_long <- results %>%
+  filter(
+    condition == "expert_control",
+    method %in% c("camus_disk", "area_length"),
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  select(patient_id, method, lvef_pct)
+
+control_wide <- control_long %>%
+  pivot_wider(
+    names_from = method,
+    values_from = lvef_pct
+  ) %>%
+  filter(
+    !is.na(camus_disk),
+    !is.na(area_length)
+  )
+
+wilcox.test(
+  control_wide$area_length,
+  control_wide$camus_disk,
+  paired = TRUE,
+  exact = FALSE
+)
+
+```
+
+Results: The different methods do not give equivalent LVEF measurements (p < 0.001)
+
+
+```{r}
+pairwise_results <- tibble(
+  Comparison = "Area-length - CAMUS disk",
+
+  n = nrow(control_wide),
+
+  Mean_difference = mean(
+    control_wide$area_length - control_wide$camus_disk
+  ),
+
+  Median_difference = median(
+    control_wide$area_length - control_wide$camus_disk
+  ),
+
+  Wilcoxon_p = wilcox.test(
+    control_wide$area_length,
+    control_wide$camus_disk,
+    paired = TRUE,
+    exact = FALSE
+  )$p.value
+)
+
+pairwise_results
+
+```
+
+Results: The area-length on average give 7.31% greater LVEF compared to simpson biplane. 
+
+PLOT
+
+```{r}
+control <- results %>%
+  filter(
+    condition == "expert_control",
+    measurement_status %in% c("ok", "negative_lvef_retained"),
+    method %in% c("area_length", "camus_disk")
+  ) %>%
+  mutate(
+    method = factor(
+      method,
+      levels = c("area_length", "camus_disk"),
+      labels = c("Area-Length", "Simpson's Biplane")
+    )
+  )
+
+ggplot(control,
+       aes(x = method, y = lvef_pct)) +
+
+  # Violin distributions
+  geom_violin(
+    aes(fill = method),
+    alpha = 0.4,
+    trim = FALSE
+  ) +
+
+  # Individual patient dots
+  geom_jitter(
+    aes(colour = patient_id),
+    width = 0.08,
+    size = 2,
+    alpha = 0.8
+  ) +
+
+  labs(
+    x = "Method",
+    y = "LVEF (%)",
+    title = "LVEF Distribution by Geometric Method"
+  ) +
+
+  theme_classic(base_size = 12) +
+
+  theme(
+    legend.position = "none",
+    plot.title = element_text(hjust = 0.5)
+  )
+
+```
+
+# Question: Do the expert mask and u-net mask produce different results for EDV, ESV, or LVEF for the Simpson Biplane Method and Area-Length method?
+
+Null Hypothesis: changing the segmentation from the expert mask to the U-Net mask does not systematically change the measured EDV, ESV, or LVEF for the same patient, using the same geometric method.
+
+```{r}
+
+
+compare_masks <- function(method_name) {
+
+  outcomes <- c("edv_ml", "esv_ml", "lvef_pct")
+
+  results_list <- lapply(outcomes, function(outcome) {
+
+    paired <- results %>%
+      filter(
+        condition %in% c("expert_control", "unet_prediction"),
+        method == method_name,
+        measurement_status %in% c("ok", "negative_lvef_retained")
+      ) %>%
+      select(patient_id, condition, all_of(outcome)) %>%
+      pivot_wider(
+        names_from = condition,
+        values_from = all_of(outcome)
+      ) %>%
+      filter(
+        !is.na(expert_control),
+        !is.na(unet_prediction)
+      )
+
+    test <- wilcox.test(
+      paired$unet_prediction,
+      paired$expert_control,
+      paired = TRUE,
+      exact = FALSE
+    )
+
+    tibble(
+      method = method_name,
+      outcome = outcome,
+      n = nrow(paired),
+      mean_difference = mean(
+        paired$unet_prediction - paired$expert_control
+      ),
+      median_difference = median(
+        paired$unet_prediction - paired$expert_control
+      ),
+      p_value = test$p.value
+    )
+  })
+
+  bind_rows(results_list) %>%
+    mutate(p_adjusted = p.adjust(p_value, method = "holm"))
+}
+
+# Simpson biplane
+simpson_mask_results <- compare_masks("camus_disk")
+
+# Area-length
+area_length_mask_results <- compare_masks("area_length")
+
+simpson_mask_results
+area_length_mask_results
+
+```
+
+For all three measures, and both geometric methods, changing from u-net to expert control mask does not produce a significant difference. 
+
+```{r}
+
+lvef_plot_data <- results %>%
+  filter(
+    condition %in% c("expert_control", "unet_prediction"),
+    method %in% c("camus_disk", "area_length"),
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  select(patient_id, method, condition, lvef_pct) %>%
+  mutate(
+    mask = recode(
+      condition,
+      "expert_control" = "Expert Mask",
+      "unet_prediction" = "U-Net Mask"
+    ),
+    mask = factor(
+      mask,
+      levels = c("Expert Mask", "U-Net Mask")
+    ),
+    method = recode(
+      method,
+      "camus_disk" = "Simpson's Biplane",
+      "area_length" = "Area-Length"
+    )
+  )
+
+ggplot(
+  lvef_plot_data,
+  aes(
+    x = mask,
+    y = lvef_pct,
+    group = patient_id
+  )
+) +
+  geom_line(
+    alpha = 0.4,
+    colour = "grey50",
+    linewidth = 0.6
+  ) +
+  geom_point(
+    aes(colour = mask),
+    size = 2.5
+  ) +
+  facet_wrap(~method) +
+  scale_colour_manual(
+    values = c(
+      "Expert Mask" = "#0072B2",
+      "U-Net Mask" = "#D55E00"
+    )
+  ) +
+  labs(
+    title = "Effect of Segmentation Mask on LVEF",
+    x = "Segmentation Mask",
+    y = "LVEF (%)",
+    colour = "Mask Type"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(face = "bold")
+  )
+```
+```{r}
+lvef_difference <- results %>%
+  filter(
+    condition %in% c("expert_control", "unet_prediction"),
+    method %in% c("camus_disk", "area_length"),
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  select(patient_id, method, condition, lvef_pct) %>%
+  pivot_wider(
+    names_from = condition,
+    values_from = lvef_pct
+  ) %>%
+  filter(
+    !is.na(expert_control),
+    !is.na(unet_prediction)
+  ) %>%
+  mutate(
+    signed_difference = unet_prediction - expert_control,
+    absolute_difference = abs(signed_difference)
+  )
+
+# Summarize differences by geometric method
+lvef_difference %>%
+  group_by(method) %>%
+  summarise(
+    n = n(),
+    mean_absolute_difference = mean(absolute_difference),
+    median_absolute_difference = median(absolute_difference),
+    maximum_absolute_difference = max(absolute_difference),
+    mean_signed_difference = mean(signed_difference)
+  )
+
+
+```
+
+# Question do the geometric methods produce different results for EDV, ESV, or LVEF?
+
+```{r}
+control <- results %>%
+  filter(
+    condition == "expert_control",
+    method %in% c("area_length", "camus_disk"),
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  select(patient_id, method, edv_ml, esv_ml, lvef_pct)
+
+compare_methods <- function(outcome) {
+
+  wide <- control %>%
+    select(patient_id, method, all_of(outcome)) %>%
+    pivot_wider(
+      names_from = method,
+      values_from = all_of(outcome)
+    ) %>%
+    drop_na(area_length, camus_disk)
+
+  test <- wilcox.test(
+    wide$area_length,
+    wide$camus_disk,
+    paired = TRUE,
+    exact = FALSE
+  )
+
+  tibble(
+    outcome = outcome,
+    n = nrow(wide),
+    mean_difference = mean(wide$area_length - wide$camus_disk),
+    median_difference = median(wide$area_length - wide$camus_disk),
+    p_value = test$p.value
+  )
+}
+
+method_results <- bind_rows(
+  compare_methods("edv_ml"),
+  compare_methods("esv_ml"),
+  compare_methods("lvef_pct")
+) %>%
+  mutate(
+    p_adjusted = p.adjust(p_value, method = "holm")
+  )
+
+method_results
+```
+
+For EDV: Area length predicts significantly larger volumes (p < 0.001).
+For ESV: Area length predicts significantly smaller volumes (p < 0.001).
+For LVEF: Area length predict significantly larger percentage (p < 0.001).
+
+PLOT
+
+```{r}
+
+# Convert data to long format
+method_plot_data <- control %>%
+  pivot_longer(
+    cols = c(edv_ml, esv_ml, lvef_pct),
+    names_to = "outcome",
+    values_to = "value"
+  ) %>%
+  mutate(
+    method = factor(
+      method,
+      levels = c("area_length", "camus_disk"),
+      labels = c("Area-Length", "Simpson's Biplane")
+    ),
+
+    outcome = factor(
+      outcome,
+      levels = c("edv_ml", "esv_ml", "lvef_pct"),
+      labels = c("EDV (mL)", "ESV (mL)", "LVEF (%)")
+    )
+  )
+
+
+p_labels <- method_results %>%
+  mutate(
+    outcome = factor(
+      outcome,
+      levels = c("edv_ml", "esv_ml", "lvef_pct"),
+      labels = c("EDV (mL)", "ESV (mL)", "LVEF (%)")
+    ),
+    label = paste0(
+      "p = ",
+      format.pval(p_adjusted, digits = 2)
+    )
+  )
+
+ggplot(method_plot_data,
+       aes(x = method, y = value)) +
+
+# Violin distributions
+geom_violin(
+    aes(fill = method),
+    alpha = 0.4,
+    trim = FALSE
+  ) +
+
+
+  # Individual patient dots
+  geom_jitter(
+    aes(colour = patient_id),
+    width = 0.08,
+    size = 1.8,
+    alpha = 0.8
+  ) +
+
+  # Add adjusted p-values
+  geom_text(
+    data = p_labels,
+    aes(
+      x = 1.5,
+      y = Inf,
+      label = label
+    ),
+    inherit.aes = FALSE,
+    vjust = 1.5,
+    size = 4
+  ) +
+
+  # Separate panels
+  facet_wrap(
+    ~ outcome,
+    scales = "free_y",
+    nrow = 1
+  ) +
+
+  labs(
+    x = "Geometric Method",
+    y = "Measurement",
+    title = "Comparison of Geometric Methods",
+  ) +
+
+  theme_classic(base_size = 12) +
+
+  theme(
+    legend.position = "none",
+    plot.title = element_text(hjust = 0.5),
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 15, hjust = 1)
+  )
+```
+
+# Question: Do the geometric method respond differently to apical cut, basal inward error, and basal outward error, when error is applied to both phases?
+
+```{r}
+
+baseline <- results %>%
+  filter(
+    condition == "expert_control",
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  select(
+    patient_id,
+    method,
+    edv_ml,
+    esv_ml,
+    lvef_pct
+  ) %>%
+  rename(
+    edv_control = edv_ml,
+    esv_control = esv_ml,
+    lvef_control = lvef_pct
+  )
+
+perturbation_data <- results %>%
+  filter(
+    condition %in% c(
+      "apical_cut_5mm",
+      "basal_inward_10mm",
+      "basal_outward_10mm"
+    ),
+    edited_phases == "both", 
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  left_join(
+    baseline,
+    by = c("patient_id", "method")
+  ) %>%
+  mutate(
+    edv_change = edv_ml - edv_control,
+    esv_change = esv_ml - esv_control,
+    lvef_change = delta_lvef_vs_expert_control_pp
+  )
+
+
+compare_error_sensitivity <- function(outcome) {
+
+  patient_response <- perturbation_data %>%
+    group_by(patient_id, condition, method) %>%
+    summarise(
+      mean_absolute_change = mean(abs(.data[[outcome]]), na.rm = TRUE),
+      .groups = "drop"
+    )
+
+  response_wide <- patient_response %>%
+    filter(method %in% c("area_length", "camus_disk")) %>%
+    pivot_wider(
+      names_from = method,
+      values_from = mean_absolute_change
+    ) %>%
+    filter(
+      !is.na(area_length),
+      !is.na(camus_disk)
+    )
+
+  response_wide %>%
+    group_by(condition) %>%
+    summarise(
+      n = n(),
+      mean_difference = mean(area_length - camus_disk),
+      median_difference = median(area_length - camus_disk),
+      p_value = wilcox.test(
+        area_length,
+        camus_disk,
+        paired = TRUE,
+        exact = FALSE
+      )$p.value,
+      .groups = "drop"
+    ) %>%
+    mutate(
+      outcome = outcome,
+      p_adjusted = p.adjust(p_value, method = "holm")
+    )
+}
+
+edv_error_results <- compare_error_sensitivity("edv_change")
+esv_error_results <- compare_error_sensitivity("esv_change")
+lvef_error_results <- compare_error_sensitivity("lvef_change")
+
+edv_error_results
+esv_error_results
+lvef_error_results
+```
+
+Results:
+
+EDV: Area length is not signficantly more sensitive to apical cut than simpson bi plane 
+ Area length is signficantly more sensitive to basal inward motion. Predicting larger ESV than Simpson's (p < 0.001)
+ Area length is significantly more sensitive to basal outward motion p < 0.001. 
+ 
+
+ESV: Area length is not significantly more sensitive to apical cut. . Area length is not significantly more sensitive to basal inward or outward than Simpson's bi plane.
+
+LVEF: Area length is not significantly more sensitive to apical cut. Area length predicts smaller LVEF change compared to Simpsons (p < 0.001). Area length is more sensitive to basal inward (p < 0.01) and basal outward (p < 0.001). 
+
+# Question: Do the geometric method respond differently to apical cut, basal inward error, and basal outward error, when error is averaged across view and phase?
+
+```{r}
+
+baseline <- results %>%
+  filter(
+    condition == "expert_control",
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  select(
+    patient_id,
+    method,
+    edv_ml,
+    esv_ml,
+    lvef_pct
+  ) %>%
+  rename(
+    edv_control = edv_ml,
+    esv_control = esv_ml,
+    lvef_control = lvef_pct
+  )
+
+perturbation_data <- results %>%
+  filter(
+    condition %in% c(
+      "apical_cut_5mm",
+      "basal_inward_10mm",
+      "basal_outward_10mm"
+    ),
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  left_join(
+    baseline,
+    by = c("patient_id", "method")
+  ) %>%
+  mutate(
+    edv_change = edv_ml - edv_control,
+    esv_change = esv_ml - esv_control,
+    lvef_change = delta_lvef_vs_expert_control_pp
+  )
+
+
+compare_error_sensitivity <- function(outcome) {
+
+  patient_response <- perturbation_data %>%
+    group_by(patient_id, condition, method) %>%
+    summarise(
+      mean_absolute_change = mean(abs(.data[[outcome]]), na.rm = TRUE),
+      .groups = "drop"
+    )
+
+  response_wide <- patient_response %>%
+    filter(method %in% c("area_length", "camus_disk")) %>%
+    pivot_wider(
+      names_from = method,
+      values_from = mean_absolute_change
+    ) %>%
+    filter(
+      !is.na(area_length),
+      !is.na(camus_disk)
+    )
+
+  response_wide %>%
+    group_by(condition) %>%
+    summarise(
+      n = n(),
+      mean_difference = mean(area_length - camus_disk),
+      median_difference = median(area_length - camus_disk),
+      p_value = wilcox.test(
+        area_length,
+        camus_disk,
+        paired = TRUE,
+        exact = FALSE
+      )$p.value,
+      .groups = "drop"
+    ) %>%
+    mutate(
+      outcome = outcome,
+      p_adjusted = p.adjust(p_value, method = "holm")
+    )
+}
+
+edv_error_results <- compare_error_sensitivity("edv_change")
+esv_error_results <- compare_error_sensitivity("esv_change")
+lvef_error_results <- compare_error_sensitivity("lvef_change")
+
+edv_error_results
+esv_error_results
+lvef_error_results
+```
+
+
+# Question: Does applying an error only to end-diastole (ED) affect the geometric methods differently?
+
+Null hypothesis: There is no significant difference between Area-Length and Simpson's Biplane in their LVEF response to errors applied exclusively to the end-diastolic frame.
+
+```{r}
+
+# Baseline measurements
+baseline <- results %>%
+  filter(
+    condition == "expert_control",
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  select(
+    patient_id,
+    method,
+    edv_ml,
+    esv_ml,
+    lvef_pct
+  ) %>%
+  rename(
+    edv_control = edv_ml,
+    esv_control = esv_ml,
+    lvef_control = lvef_pct
+  )
+
+# ED-only perturbation data
+perturbation_data_ED <- results %>%
+  filter(
+    condition %in% c(
+      "apical_cut_5mm",
+      "basal_inward_10mm",
+      "basal_outward_10mm"
+    ),
+    edited_phases == "ED",
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  left_join(
+    baseline,
+    by = c("patient_id", "method")
+  ) %>%
+  mutate(
+    edv_change = edv_ml - edv_control,
+    lvef_change = delta_lvef_vs_expert_control_pp
+  )
+
+# Compare error sensitivity between methods
+compare_error_sensitivity_ED <- function(outcome) {
+
+  patient_response <- perturbation_data_ED %>%
+    group_by(patient_id, condition, method) %>%
+    summarise(
+      mean_absolute_change = mean(abs(.data[[outcome]]), na.rm = TRUE),
+      .groups = "drop"
+    )
+
+  response_wide <- patient_response %>%
+    filter(method %in% c("area_length", "camus_disk")) %>%
+    pivot_wider(
+      names_from = method,
+      values_from = mean_absolute_change
+    ) %>%
+    filter(
+      !is.na(area_length),
+      !is.na(camus_disk)
+    )
+
+  response_wide %>%
+    group_by(condition) %>%
+    summarise(
+      n = n(),
+      mean_difference = mean(area_length - camus_disk),
+      median_difference = median(area_length - camus_disk),
+      p_value = wilcox.test(
+        area_length,
+        camus_disk,
+        paired = TRUE,
+        exact = FALSE
+      )$p.value,
+      .groups = "drop"
+    ) %>%
+    mutate(
+      outcome = outcome,
+      p_adjusted = p.adjust(p_value, method = "holm")
+    )
+}
+
+# Run analyses
+edv_error_results_ED <- compare_error_sensitivity_ED("edv_change")
+lvef_error_results_ED <- compare_error_sensitivity_ED("lvef_change")
+
+edv_error_results_ED
+lvef_error_results_ED
+
+```
+Results LVEF error:
+
+Apical Cut: Area length predicts signficantly smaller change in LVEF, less sensitive to error.
+Basal Inward: Area length predict signficantly bigger LVEF, more sensitive to error.
+Basal Outward: Area length predicts signficantly bigger LVEF, more sensitive to error
+
+
+# Question 15: Do the geometric methods respond differently to apical cut, basal inward error, and basal outward error when applied to ES only?
+Null hypothesis: There is no significant difference in the sensitivity of Area-Length and Simpson's Biplane to these three errors when applied exclusively to ES.
+
+```{r}
+
+# Baseline measurements
+baseline <- results %>%
+  filter(
+    condition == "expert_control",
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  select(
+    patient_id,
+    method,
+    edv_ml,
+    esv_ml,
+    lvef_pct
+  ) %>%
+  rename(
+    edv_control = edv_ml,
+    esv_control = esv_ml,
+    lvef_control = lvef_pct
+  )
+
+# ED-only perturbation data
+perturbation_data_ES <- results %>%
+  filter(
+    condition %in% c(
+      "apical_cut_5mm",
+      "basal_inward_10mm",
+      "basal_outward_10mm"
+    ),
+    edited_phases == "ES",
+    measurement_status %in% c("ok", "negative_lvef_retained")
+  ) %>%
+  left_join(
+    baseline,
+    by = c("patient_id", "method")
+  ) %>%
+  mutate(
+    esv_change = esv_ml - esv_control,
+    lvef_change = delta_lvef_vs_expert_control_pp
+  )
+
+# Compare error sensitivity between methods
+compare_error_sensitivity_ES <- function(outcome) {
+
+  patient_response <- perturbation_data_ES %>%
+    group_by(patient_id, condition, method) %>%
+    summarise(
+      mean_absolute_change = mean(abs(.data[[outcome]]), na.rm = TRUE),
+      .groups = "drop"
+    )
+
+  response_wide <- patient_response %>%
+    filter(method %in% c("area_length", "camus_disk")) %>%
+    pivot_wider(
+      names_from = method,
+      values_from = mean_absolute_change
+    ) %>%
+    filter(
+      !is.na(area_length),
+      !is.na(camus_disk)
+    )
+
+  response_wide %>%
+    group_by(condition) %>%
+    summarise(
+      n = n(),
+      mean_difference = mean(area_length - camus_disk),
+      median_difference = median(area_length - camus_disk),
+      p_value = wilcox.test(
+        area_length,
+        camus_disk,
+        paired = TRUE,
+        exact = FALSE
+      )$p.value,
+      .groups = "drop"
+    ) %>%
+    mutate(
+      outcome = outcome,
+      p_adjusted = p.adjust(p_value, method = "holm")
+    )
+}
+
+# Run analyses
+esv_error_results_ES <- compare_error_sensitivity_ES("esv_change")
+lvef_error_results_ES <- compare_error_sensitivity_ES("lvef_change")
+
+esv_error_results_ES
+lvef_error_results_ES
+
+
+``` 
+
+Results: 
+Apical Cut: Area length is less sensitive, predicts smaller change in LVEF ( p < 0.001)
+Basal Inward: Area length is more sensitive, predicts larger change in LVEF (p < 0.001)
+Basal Outward: Area length is more sensitive to error, predicts larger change in LVEF
+
+PLOT
+
+```{r}
+lvef_plot_data <- bind_rows(
+  perturbation_data_ED %>%
+    mutate(phase = "ED-only"),
+
+  perturbation_data_ES %>%
+    mutate(phase = "ES-only"),
+
+  perturbation_data %>%
+    mutate(phase = "ED + ES")
+) %>%
+  mutate(
+    method = recode(
+      method,
+      "area_length" = "Area-Length",
+      "camus_disk" = "Simpson's Biplane"
+    ),
+    condition = recode(
+      condition,
+      "apical_cut_5mm" = "Apical cut 5 mm",
+      "basal_inward_10mm" = "Basal inward 10 mm",
+      "basal_outward_10mm" = "Basal outward 10 mm"
+    ),
+    phase = factor(
+      phase,
+      levels = c("ED-only", "ES-only", "ED + ES")
+    )
+  )
+
+ggplot(
+  lvef_plot_data,
+  aes(
+    x = condition,
+    y = abs(lvef_change),
+    fill = method
+  )
+) +
+  geom_boxplot(
+    position = position_dodge(width = 0.8),
+    alpha = 0.5,
+    outlier.shape = NA
+  ) +
+  geom_point(
+    aes(colour = method),
+    position = position_jitterdodge(
+      jitter.width = 0.12,
+      dodge.width = 0.8
+    ),
+    alpha = 0.7,
+    size = 2
+  ) +
+  facet_wrap(~ phase, nrow = 1) +
+  labs(
+    title = "LVEF Sensitivity to Geometric Perturbations",
+    x = "Perturbation",
+    y = "Absolute LVEF change (percentage points)",
+    fill = "Method",
+    colour = "Method"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    axis.text.x = element_text(
+      angle = 25,
+      hjust = 1
+    ),
+    legend.position = "bottom"
+  )
+```
+
+
+
+# Question: How does error pertubation change LVEF? 
+
+```{r}
+patient_lvef_change <- results %>%
+  filter(
+    condition %in% c(
+      "apical_cut_5mm",
+      "basal_inward_10mm",
+      "basal_outward_10mm"
+    ),
+    method %in% c("area_length", "camus_disk"),
+    measurement_status %in% c(
+      "ok",
+      "negative_lvef_retained"
+    )
+  ) %>%
+  group_by(patient_id, method, condition) %>%
+  summarise(
+    mean_lvef_change = mean(
+      delta_lvef_vs_expert_control_pp,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  )
+
+lvef_error_results <- patient_lvef_change %>%
+  group_by(method, condition) %>%
+  summarise(
+    n = n(),
+
+    mean_change = mean(mean_lvef_change),
+
+    median_change = median(mean_lvef_change),
+
+    p_value = wilcox.test(
+      mean_lvef_change,
+      mu = 0,
+      exact = FALSE
+    )$p.value,
+
+    .groups = "drop"
+  ) %>%
+  mutate(
+    p_adjusted = p.adjust(p_value, method = "holm")
+  )
+
+lvef_error_results
+
+```
+
+Results: 
+Area-length:
+   - Apical Cut: LVEF change not significant.
+   - Basal Inward: LVEF increases
+   - Basal Outward: LVEF decreases
+Simpson Biplane
+   - Apical cut: LVEF decreases
+   - Basal Inward: LVEF increases
+   - Basal Outward: LVEF decreases
+   
+   
+# Plot
+```{r}
+ggplot(
+  patient_lvef_change,
+  aes(x = condition, y = mean_lvef_change)
+) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "grey50"
+  ) +
+  geom_violin(
+    fill = "grey85",
+    color = "grey40",
+    alpha = 0.7,
+    trim = FALSE
+  ) +
+  geom_jitter(
+    aes(color = method),
+    width = 0.12,
+    height = 0,
+    alpha = 0.7,
+    size = 2,
+    seed = 523
+  ) +
+  labs(
+    title = "Effect of Contour Perturbations on LVEF",
+    x = "Contour perturbation",
+    y = "Mean LVEF change (percentage points)",
+    color = "Geometric method"
+  ) +
+  scale_color_manual(
+    values = c(
+      "Area-length" = "#0072B2",
+      "CAMUS disk" = "#D55E00"
+    )
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "top",
+    axis.text.x = element_text(
+      angle = 15,
+      hjust = 1
+    ),
+    plot.title = element_text(face = "bold")
+  )
+```
+
+
+```{r}
+
+# Filter for Simpson Biplane only
+simpson_lvef_change <- patient_lvef_change %>%
+  filter(
+    method == "camus_disk"
+  ) %>%
+  mutate(
+    condition = factor(
+      condition,
+      levels = c(
+        "apical_cut_5mm",
+        "basal_inward_10mm",
+        "basal_outward_10mm"
+      ),
+      labels = c(
+        "Apical cut (5 mm)",
+        "Basal inward (10 mm)",
+        "Basal outward (10 mm)"
+      )
+    )
+  )
+
+# Plot
+ggplot(
+  simpson_lvef_change,
+  aes(x = condition, y = mean_lvef_change)
+) +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    colour = "grey40"
+  ) +
+  geom_violin(
+    fill = "grey85",
+    colour = "grey40",
+    alpha = 0.7,
+    trim = FALSE
+  ) +
+  geom_boxplot(
+    width = 0.15,
+    fill = "white",
+    outlier.shape = NA
+  ) +
+  geom_jitter(
+    width = 0.10,
+    height = 0,
+    colour = "#D55E00",
+    alpha = 0.7,
+    size = 2
+  ) +
+  stat_summary(
+    fun = mean,
+    geom = "point",
+    shape = 23,
+    size = 4,
+    fill = "#0072B2",
+    colour = "black"
+  ) +
+  labs(
+    title = "Directional LVEF Change Following Contour Perturbations",
+    subtitle = "Simpson Biplane Method",
+    x = "Contour perturbation",
+    y = "LVEF change (percentage points)"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold"),
+    legend.position = "none"
+  )
+
+
+```
+
+
+
+
