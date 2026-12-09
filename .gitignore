@@ -10,3 +10,4 @@ __pycache__/
 *.nii.gz
 *.pt
 *.tar.gz
+!/data/reference/unet_e80_masks.tar.gz

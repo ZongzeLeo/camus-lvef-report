@@ -1,3 +1,4 @@
 * text=auto eol=lf
+data/reference/unet_e80_masks.tar.gz binary
 geometry/vendor/script_camus_ef.ipynb -text
 geometry/vendor/LICENSE_TERMS.md -text

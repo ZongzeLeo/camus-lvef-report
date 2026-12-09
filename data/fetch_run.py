@@ -1,4 +1,4 @@
-"""Fetch and verify the frozen artifacts from the final CAMUS U-Net training run."""
+"""Unpack the bundled U-Net masks and optionally download the training checkpoint."""
 
 import argparse
 import hashlib
@@ -9,8 +9,8 @@ from tempfile import TemporaryDirectory
 from urllib.request import Request, urlopen
 
 BLOB_API = "https://api.github.com/repos/ZongzeLeo/523_Group_project/git/blobs/"
+MASK_ARCHIVE = Path(__file__).resolve().parent / "reference" / "unet_e80_masks.tar.gz"
 BLOB_IDS = {
-    "unet_e80_masks.tar.gz": "a1f28f9ea282bb58da2867f1818901f66b69355c",
     "best.pt": "aeed23698790cf5970c54efb71237df7f935eef0",
 }
 CHECKSUMS = {
@@ -32,9 +32,12 @@ def fetch(name, output):
         return destination
     with TemporaryDirectory(dir=output) as tmp:
         path = Path(tmp) / name
-        request = Request(BLOB_API + BLOB_IDS[name], headers={"Accept": "application/vnd.github.raw+json"})
-        with urlopen(request, timeout=90) as src, path.open("wb") as dst:
-            shutil.copyfileobj(src, dst)
+        if name == MASK_ARCHIVE.name:
+            shutil.copyfile(MASK_ARCHIVE, path)
+        else:
+            request = Request(BLOB_API + BLOB_IDS[name], headers={"Accept": "application/vnd.github.raw+json"})
+            with urlopen(request, timeout=90) as src, path.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
         if digest(path) != CHECKSUMS[name]:
             raise ValueError(f"Checksum mismatch for {name}")
         path.replace(destination)

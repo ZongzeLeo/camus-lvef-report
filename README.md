@@ -2,6 +2,13 @@
 
 Code accompanying the ELEC 523 report. The study used the official CAMUS split of 400 training, 50 validation, and 50 test patients. Each test patient contributed two apical views at end-diastole and end-systole. A four-class U-Net supplied the predicted contours. All volume measurements used label 1, the LV cavity.
 
+## Prediction masks and patient measurements
+
+- [U-Net prediction masks (tar.gz)](data/reference/unet_e80_masks.tar.gz) cover 50 validation and 50 test patients. Each of the 400 frames has a raw mask and a post-processed mask. Use `*_pred.nii.gz` for measurement. The included `predictions_manifest.csv` identifies each frame, split and pixel spacing.
+- The [patient measurements CSV](data/reference/per_case_results_with_volumes.csv) contains one row per test patient, with image quality by view, Dice by frame, and predicted and expert EDV, ESV and LVEF. The mean absolute difference between `pred_publisher_ef_rounded_pct` and `ref_ef_pct` is 4.46 percentage points across the 50 patients.
+
+`python -m data.fetch_run` verifies and extracts the included archive into `runs/unet_e80/predictions/` without network access. The [CAMUS terms and citation](NOTICE.md) apply to these data.
+
 ## Reproduce the report
 
 Use Python 3.12 and R 4.5 with dplyr, tidyr, and ggplot2. Run the commands from the repository root. The download retrieves the annotated CAMUS frames, expert masks, patient partitions, and metadata under the publisher’s research terms. [CAMUS data and terms](https://humanheart-project.creatis.insa-lyon.fr/database/#collection/6373703d73e9f0047faa1bc8)
@@ -35,7 +42,7 @@ The corrected R analysis generates Figures 3–5. Phase and view comparisons use
 
 ## Run the final U-Net
 
-The selected checkpoint came from epoch 59 of the 80-epoch training run (validation LV Dice 0.9429). To rerun native-grid inference, install PyTorch and fetch the published checkpoint. [Checkpoint and prediction downloads](data/fetch_run.py)
+The selected checkpoint came from epoch 59 of the 80-epoch training run (validation LV Dice 0.9429). To rerun native-grid inference, install PyTorch and fetch the published checkpoint. [Checkpoint download and mask extraction](data/fetch_run.py)
 
 ```sh
 python -m pip install -r requirements-training.txt
