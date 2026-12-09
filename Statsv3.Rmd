@@ -17,13 +17,14 @@ library(lme4)
 library(lmerTest)
 library(tibble)
 library(tidyverse)
+library(here)
 ```
 
 
 Load patient data
 ```{r}
 # Load the per-case dataset (one row per patient)
-patients <- read.csv("C:/Users/Jessica/Downloads/per_case_results_with_volumes.csv")
+patients <- read.csv("sayeh_training/runs/unet_e80/eval/per_case_results_with_volumes.csv")
 
 # Reshape the four Dice columns into one row per patient, view, and phase.
 # The image-quality label is matched to its corresponding echocardiographic view.
@@ -478,7 +479,7 @@ ef_dice_summary
 
 Load data
 ```{r}
-results <- read.csv("C:/Users/Jessica/Downloads/leo_patient_results.csv")
+results <- read.csv(here("results/analysis/frames.csv"))
 ```
 
 # Question: Compare the two LVEF Method: Camus_disk, area_length, Only look at the CAMUS expert mask.
